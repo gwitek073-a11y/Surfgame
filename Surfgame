@@ -1,0 +1,175 @@
+import pygame
+import math
+import sys
+
+# Initialize Pygame
+pygame.init()
+screen_width, screen_height = 800, 600
+screen = pygame.display.set_mode((screen_width, screen_height))
+pygame.display.set_caption("Simple Surf Game - Like True Surf!")
+clock = pygame.time.Clock()
+font = pygame.font.SysFont(None, 48)
+small_font = pygame.font.SysFont(None, 36)
+
+# Game variables
+scroll = 0.0
+player_vx = 2.0
+offset_x = 0.0
+offset_v = 0.0
+low_speed_time = 0.0
+wipeout_time = 0.0
+high_score = 0
+current_score = 0
+game_over = False
+flash_timer = 0.0
+
+# Wave parameters
+base_y = 500
+amp1, freq1 = 80, 0.012
+amp2, freq2 = 40, 0.04
+
+def get_wave_y(world_x):
+    return base_y + amp1 * math.sin(world_x * freq1) + amp2 * math.sin(world_x * freq2)
+
+def get_slope(world_x):
+    return amp1 * freq1 * math.cos(world_x * freq1) + amp2 * freq2 * math.cos(world_x * freq2)
+
+running = True
+while running:
+    dt = clock.tick(60) / 1000.0
+    if dt == 0: dt = 1/60
+
+    for event in pygame.event.get():
+        if event.type == pygame.QUIT:
+            running = False
+        if event.type == pygame.KEYDOWN:
+            if event.key == pygame.K_ESCAPE:
+                running = False
+
+    keys = pygame.key.get_pressed()
+
+    if not game_over:
+        # Controls: A/D carve, W pump, S stall
+        offset_v *= 0.9  # damp offset velocity
+        if keys[pygame.K_a]:
+            offset_v -= 200 * dt
+        if keys[pygame.K_d]:
+            offset_v += 200 * dt
+        offset_x += offset_v * dt
+        offset_x *= 0.94  # friction on offset
+        offset_x = max(-220, min(220, offset_x))
+
+        # Player world position
+        player_world_x = scroll + 400 + offset_x * 0.6  # scaled offset for feel
+
+        # Wave and slope at player position
+        player_wave_y = get_wave_y(player_world_x)
+        slope = get_slope(player_world_x)
+
+        # Acceleration from gravity on slope (negative slope = downhill accel)
+        accel = -slope * 8.0
+
+        # Pump and stall
+        if keys[pygame.K_w]:
+            accel += 6.0
+        if keys[pygame.K_s]:
+            accel -= 4.0
+
+        # Update speed
+        player_vx += accel * dt
+        player_vx *= 0.985  # water drag
+        player_vx = max(0.3, player_vx)
+
+        # Update scroll (move world left as we surf right)
+        scroll -= player_vx * dt
+
+        # Update score
+        current_score = int(-scroll / 4)
+
+        # Check wipeout conditions
+        if player_vx < 1.0:
+            low_speed_time += dt
+        else:
+            low_speed_time = 0.0
+
+        if abs(offset_x) > 200:
+            wipeout_time += dt
+        else:
+            wipeout_time = 0.0
+
+        if low_speed_time > 2.5 or wipeout_time > 1.0:
+            game_over = True
+            flash_timer = 1.0
+            high_score = max(high_score, current_score)
+            # Reset for next run
+            scroll = 0.0
+            player_vx = 2.5
+            offset_x = 0.0
+            low_speed_time = 0.0
+            wipeout_time = 0.0
+            current_score = 0
+
+    else:
+        # Game over, wait a bit then restart
+        flash_timer -= dt
+        if flash_timer <= 0:
+            game_over = False
+
+    # Draw sky gradient (simple)
+    for y in range(screen_height):
+        color = (135 + y//3, 206 + y//4, 235 + y//5)
+        pygame.draw.line(screen, color, (0, y), (screen_width, y))
+
+    # Draw sun
+    pygame.draw.circle(screen, (255, 255, 150), (700, 100), 40)
+
+    # Draw wave
+    points = []
+    for i in range(screen_width + 1):
+        wx = scroll + i
+        wy = get_wave_y(wx)
+        points.append((i, wy))
+    pygame.draw.lines(screen, (0, 150, 255), False, points, 8)
+    # Wave foam on top
+    foam_points = []
+    for i in range(screen_width + 1):
+        wx = scroll + i
+        wy = get_wave_y(wx) - 15 + 10 * math.sin(wx * 0.1)
+        foam_points.append((i, wy))
+    pygame.draw.lines(screen, (255, 255, 255), False, foam_points, 3)
+
+    # Player (surfer circle + board)
+    player_screen_x = 400
+    player_screen_y = player_wave_y - 25
+    pygame.draw.circle(screen, (255, 220, 180), (int(player_screen_x), int(player_screen_y)), 12)
+    # Board
+    board_angle = math.atan2(-slope, 1) + offset_x * 0.001  # slight tilt
+    board_end_x = player_screen_x + 20 * math.cos(board_angle)
+    board_end_y = player_screen_y + 20 * math.sin(board_angle)
+    pygame.draw.line(screen, (139, 69, 19), (player_screen_x - 15, player_screen_y + 8), (board_end_x, board_end_y), 5)
+
+    # HUD
+    speed_text = small_font.render(f"Speed: {player_vx:.1f}", True, (255, 255, 255))
+    screen.blit(speed_text, (10, 10))
+    score_text = small_font.render(f"Score: {current_score}", True, (255, 255, 0))
+    screen.blit(score_text, (10, 50))
+    if game_over:
+        high_text = small_font.render(f"High Score: {high_score}", True, (255, 215, 0))
+        screen.blit(high_text, (10, 90))
+
+    # Instructions
+    instr = small_font.render("A/D: Carve  W: Pump  S: Stall  ESC: Quit", True, (200, 200, 200))
+    screen.blit(instr, (10, screen_height - 40))
+
+    # Flash on wipeout
+    if game_over and flash_timer > 0:
+        flash_alpha = int(255 * (flash_timer))
+        flash_surf = pygame.Surface((screen_width, screen_height))
+        flash_surf.set_alpha(flash_alpha)
+        flash_surf.fill((255, 100, 100))
+        screen.blit(flash_surf, (0, 0))
+
+    pygame.display.flip()
+
+pygame.quit()
+sys.exit()
